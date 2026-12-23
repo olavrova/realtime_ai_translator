@@ -33,6 +33,7 @@ DEFAULT_MODEL = "gpt-6-luna"
 # Upper limit for one response. Reasoning models also spend part of it on
 # reasoning, so it is well above the length of a typical translation.
 MAX_OUTPUT_TOKENS = 16000
+MAX_INPUT_CHARS = 5000
 
 load_dotenv(override=True)
 openai_api_key = os.getenv("OPENAI_API_KEY")
@@ -113,6 +114,12 @@ def swap_languages():
     # Skip this if the text was edited after it was translated, so that
     # the user's new text is not lost.
     if state.translation and state.text == state.translated_text:
+        if len(state.translation) > MAX_INPUT_CHARS:
+            st.toast(
+                "The translation is too long to translate back. "
+                f"The limit is {MAX_INPUT_CHARS} characters."
+            )
+            return
         state.text = state.translation
     state.source, state.target = state.target, state.source
     state.previous_source = state.source
@@ -161,7 +168,12 @@ with target_column:
     )
 
 text_to_translate = st.text_area(
-    "Enter text to translate", height=150, key="text"
+    "Enter text to translate",
+    height=150,
+    key="text",
+    max_chars=MAX_INPUT_CHARS,
+    # Streamlit ignores a paste that goes over the limit, so show it here.
+    placeholder=f"Up to {MAX_INPUT_CHARS} characters",
 )
 
 # Callbacks run before this line, so they still see the last translation.

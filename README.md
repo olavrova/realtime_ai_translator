@@ -16,6 +16,7 @@ The app provides a simple web UI built with Streamlit, allowing users to select 
 - Swap the languages with one click and translate the result straight back
 - Context-aware, fluent translations using OpenAI GPT models
 - Translations appear in real time as the model generates them
+- Up to 5,000 characters per translation, with a live counter
 - Clear messages for API errors and for translations that are cut off
 - Lightweight and easy-to-use web interface
 - Runs locally or deployable on cloud platforms

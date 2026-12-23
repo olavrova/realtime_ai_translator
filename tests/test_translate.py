@@ -13,6 +13,7 @@ from openai import (
 from streamlit.testing.v1 import AppTest
 
 from app.translate_app import (
+    MAX_INPUT_CHARS,
     TranslationTruncatedError,
     error_message,
     translate_with_openai,
@@ -209,3 +210,32 @@ def test_swap_keeps_text_when_translation_was_cut_off():
         app.button(key="swap").click().run()
 
     assert app.text_area(key="text").value == "Hello"
+
+
+def test_text_box_has_a_character_limit():
+    with patch("openai.OpenAI"):
+        app = AppTest.from_file(APP_PATH, default_timeout=20).run()
+
+    assert app.text_area(key="text").max_chars == MAX_INPUT_CHARS
+
+
+@pytest.mark.parametrize(
+    "length, text_moves",
+    [(MAX_INPUT_CHARS, True), (MAX_INPUT_CHARS + 1, False)],
+)
+def test_swap_respects_the_character_limit(length, text_moves):
+    translation = "a" * length
+    client = make_client(translation)
+    app = run_app(client)
+
+    with patch("openai.OpenAI", return_value=client):
+        app.button(key="swap").click().run()
+
+    assert not app.exception
+    if text_moves:
+        assert app.text_area(key="text").value == translation
+        assert selected_languages(app) == ("German", "English")
+    else:
+        assert app.text_area(key="text").value == "Hello"
+        assert selected_languages(app) == ("English", "German")
+        assert "too long" in app.toast[0].value
