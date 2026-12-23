@@ -2,8 +2,8 @@
 
 ## Overview
 
-This application enables translation of text between 10 European languages using OpenAI's GPT models.
-Languages supported: German (de), English (en), Greek (el), Spanish (es), French (fr), Italian (it), Polish (pl), Portuguese (pt), Romanian (ro), Dutch (nl).
+This application enables translation of text between 11 European languages using OpenAI's GPT models.
+Languages supported: German (de), English (en), Greek (el), Spanish (es), French (fr), Italian (it), Polish (pl), Portuguese (pt), Romanian (ro), Dutch (nl), Ukrainian (uk).
 
 The app provides a simple web UI built with Streamlit, allowing users to select source and target languages, input text, and get AI-powered translations.
 ![img.png](img.png)
@@ -12,8 +12,12 @@ The app provides a simple web UI built with Streamlit, allowing users to select 
 
 ## Features
 
-- Translate between any pair of the supported 10 languages
-- Context-aware, fluent translations using OpenAI GPT-4 or GPT-3.5
+- Translate between any pair of the supported 11 languages
+- Swap the languages with one click and translate the result straight back
+- Context-aware, fluent translations using OpenAI GPT models
+- Translations appear in real time as the model generates them
+- Up to 5,000 characters per translation, with a live counter
+- Clear messages for API errors and for translations that are cut off
 - Lightweight and easy-to-use web interface
 - Runs locally or deployable on cloud platforms
 
@@ -29,7 +33,7 @@ Data flow:
 
 1. User selects source and target languages and enters text.
 2. App sends a prompt to OpenAI GPT to perform translation.
-3. AI returns translated text displayed in the UI.
+3. The translated text is streamed to the UI as it is generated.
 
 ---
 
@@ -53,17 +57,45 @@ export OPENAI_API_KEY="your_api_key"   # Windows: set OPENAI_API_KEY=your_api_ke
 streamlit run app/translate_app.py
 ```
 
+The app uses `gpt-6-luna` by default. To use another chat model, set `OPENAI_MODEL`
+in the environment or in a `.env` file.
+
 Open your browser at http://localhost:8501 and start translating!
+
+### Run for free with a local model
+
+The app also works with [Ollama](https://ollama.com), which runs models on your own
+computer. You don't need an OpenAI account, and your text stays on your machine.
+
+1. Install Ollama and download a model:
+   ```bash
+   ollama pull llama3.2
+   ```
+2. Create a `.env` file in the project folder:
+   ```
+   OPENAI_BASE_URL=http://localhost:11434/v1
+   OPENAI_MODEL=llama3.2
+   OPENAI_API_KEY=ollama
+   ```
+   Ollama ignores the key, but the app needs a value to start.
+3. Start the app:
+   ```bash
+   streamlit run app/translate_app.py
+   ```
+
+`llama3.2` is small, so it is best for trying out the app. It handled English and
+German well in a quick check, but its Polish and Ukrainian translations were poor.
+Use a larger model for those languages.
 
 ## Potential Risks and Ethical Considerations
 
-    Translation Accuracy: AI translations may have errors or misinterpret context; not recommended for legal or critical documents without review.
+Translation Accuracy: AI translations may have errors or misinterpret context; not recommended for legal or critical documents without review.
 
-    Bias: AI models may reflect biases present in training data affecting translations.
+Bias: AI models may reflect biases present in training data affecting translations.
 
-    Data Privacy: User inputs are sent to OpenAI servers; avoid sensitive/confidential data or ensure compliance with privacy policies.
+Data Privacy: User inputs are sent to OpenAI servers; avoid sensitive/confidential data or ensure compliance with privacy policies.
 
-    Dependency: App depends on external API availability and may incur usage costs. Big volumes of requests could lead to rate limiting or increased costs.
+Dependency: App depends on external API availability and may incur usage costs. Big volumes of requests could lead to rate limiting or increased costs.
 
 ## Scalability Considerations
 
@@ -92,9 +124,6 @@ Open your browser at http://localhost:8501 and start translating!
 Adding these considerations helps ensure the app can grow and serve more users reliably without degrading performance or incurring unexpected costs.
 
 ## Way to improve the app
-- **Using Lower-Cost Models:**  
-  Use `gpt-3.5-turbo` instead of `gpt-4` where acceptable, as it is cheaper and faster while maintaining good translation quality.
-
 - **Hybrid Approach with Open-Source Models:**  
   Combine OpenAI with open-source models like [MarianMT](https://huggingface.co/Helsinki-NLP), [M2M100](https://huggingface.co/facebook/m2m100_418M), or [NLLB](https://huggingface.co/facebook/nllb-200-distilled-600M) for less frequent or less complex translations.
 
