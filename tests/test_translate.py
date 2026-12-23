@@ -1,41 +1,211 @@
-from unittest.mock import patch
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
-from openai import OpenAI
+from openai import (
+    APIConnectionError,
+    AuthenticationError,
+    OpenAIError,
+    RateLimitError,
+)
+from streamlit.testing.v1 import AppTest
 
-from app.translate_app import openai_api_key, translate_with_openai
+from app.translate_app import (
+    TranslationTruncatedError,
+    error_message,
+    translate_with_openai,
+)
+
+APP_PATH = str(Path(__file__).parents[1] / "app" / "translate_app.py")
+REQUEST = httpx.Request("POST", "https://example.test")
+
+
+def make_chunk(content=None, finish_reason=None):
+    choice = SimpleNamespace(
+        delta=SimpleNamespace(content=content), finish_reason=finish_reason
+    )
+    return SimpleNamespace(choices=[choice])
+
+
+def make_client(*pieces, finish_reason="stop"):
+    chunks = [make_chunk(piece) for piece in pieces]
+    chunks.append(make_chunk(finish_reason=finish_reason))
+    chunks.append(SimpleNamespace(choices=[]))
+    client = MagicMock()
+    client.chat.completions.create.return_value = chunks
+    return client
+
+
+def status_error(error_class, status):
+    response = httpx.Response(status, request=REQUEST)
+    return error_class("failed", response=response, body=None)
+
+
+def run_app(client, text="Hello"):
+    with patch("openai.OpenAI", return_value=client):
+        app = AppTest.from_file(APP_PATH, default_timeout=20).run()
+        app.text_area[0].input(text)
+        return app.button(key="translate").click().run()
+
+
+def selected_languages(app):
+    return app.selectbox(key="source").value, app.selectbox(key="target").value
+
+
+def test_translation_is_streamed_in_pieces():
+    client = make_client("Bon", "jour")
+
+    result = translate_with_openai(
+        client, "Hello", "English", "French", model="some-model"
+    )
+
+    assert list(result) == ["Bon", "jour"]
+    request = client.chat.completions.create.call_args.kwargs
+    assert request["model"] == "some-model"
+    assert request["stream"] is True
+    prompt = request["messages"][-1]["content"]
+    assert "from English to French" in prompt
+    assert "Hello" in prompt
+
+
+def test_truncated_translation_raises_after_partial_text():
+    client = make_client("Bon", finish_reason="length")
+    result = translate_with_openai(client, "Hello", "English", "French")
+
+    assert next(result) == "Bon"
+    with pytest.raises(TranslationTruncatedError):
+        next(result)
 
 
 @pytest.mark.parametrize(
-    "text, src, tgt, expected",
+    "error, expected",
     [
-        ("Hello", "English", "French", "Bonjour"),
-        (
-            "Wie ist das Wetter?",
-            "German",
-            "English",
-            "What is the weather like?",
-        ),
-        ("Wie geht's?", "German", "English", "How's it going?"),
-        (
-            "Come stai oggi?",
-            "Italian",
-            "French",
-            "Comment vas-tu aujourd'hui?",
-        ),
+        (status_error(AuthenticationError, 401), "API key"),
+        (status_error(RateLimitError, 429), "rate limit"),
+        (APIConnectionError(request=REQUEST), "connection"),
+        (OpenAIError("other"), "translation failed"),
     ],
 )
-def test_translate_with_openai_mock(text, src, tgt, expected):
-    client = OpenAI(api_key=openai_api_key)
-    with patch(
-        "app.translate_app.client.chat.completions.create"
-    ) as mock_create:
-        mock_create.return_value.choices = [
-            type(
-                "obj",
-                (object,),
-                {"message": type("obj", (object,), {"content": expected})()},
-            )()
-        ]
-        result = translate_with_openai(client, text, src, tgt)
-        assert result == expected
+def test_error_message(error, expected):
+    assert expected in error_message(error)
+
+
+def test_app_shows_translation():
+    app = run_app(make_client("Guten ", "Tag"))
+
+    assert not app.exception
+    assert "Guten Tag" in [item.value for item in app.markdown]
+
+
+def test_app_uses_model_from_environment(monkeypatch):
+    monkeypatch.setenv("OPENAI_MODEL", "custom-model")
+    client = make_client("Hallo")
+
+    # Keep a local .env file from replacing the value set above.
+    with patch("dotenv.load_dotenv"):
+        run_app(client)
+
+    request = client.chat.completions.create.call_args.kwargs
+    assert request["model"] == "custom-model"
+
+
+def test_app_warns_when_translation_is_cut_off():
+    app = run_app(make_client("Guten", finish_reason="length"))
+
+    assert not app.exception
+    assert "cut off" in app.warning[0].value
+
+
+def test_app_shows_friendly_api_error():
+    client = MagicMock()
+    client.chat.completions.create.side_effect = status_error(
+        RateLimitError, 429
+    )
+
+    app = run_app(client)
+
+    assert not app.exception
+    assert "rate limit" in app.error[0].value
+
+
+def test_app_keeps_partial_text_when_connection_drops():
+    def dropped_stream():
+        yield make_chunk("Guten")
+        raise httpx.ReadError("connection lost")
+
+    client = MagicMock()
+    client.chat.completions.create.return_value = dropped_stream()
+
+    app = run_app(client)
+
+    assert not app.exception
+    assert "Guten" in [item.value for item in app.markdown]
+    assert "Could not reach OpenAI" in app.error[0].value
+
+
+def test_swap_button_exchanges_languages():
+    with patch("openai.OpenAI"):
+        app = AppTest.from_file(APP_PATH, default_timeout=20).run()
+        app.selectbox(key="source").select("Ukrainian").run()
+        app.selectbox(key="target").select("English").run()
+
+        app.button(key="swap").click().run()
+        assert selected_languages(app) == ("English", "Ukrainian")
+
+        app.button(key="swap").click().run()
+        assert selected_languages(app) == ("Ukrainian", "English")
+
+
+@pytest.mark.parametrize(
+    "changed, language, expected",
+    [
+        ("source", "German", ("German", "English")),
+        ("target", "English", ("German", "English")),
+        ("target", "Polish", ("English", "Polish")),
+    ],
+)
+def test_choosing_the_same_language_swaps_them(changed, language, expected):
+    with patch("openai.OpenAI"):
+        app = AppTest.from_file(APP_PATH, default_timeout=20).run()
+        app.selectbox(key=changed).select(language).run()
+
+    assert selected_languages(app) == expected
+
+
+def test_swap_moves_translation_into_text_box():
+    client = make_client("Guten ", "Tag")
+    app = run_app(client)
+
+    with patch("openai.OpenAI", return_value=client):
+        app.button(key="swap").click().run()
+        assert app.text_area(key="text").value == "Guten Tag"
+        assert selected_languages(app) == ("German", "English")
+
+        app.button(key="translate").click().run()
+
+    prompt = client.chat.completions.create.call_args.kwargs["messages"][-1]
+    assert "from German to English" in prompt["content"]
+    assert "Guten Tag" in prompt["content"]
+
+
+def test_swap_keeps_text_edited_after_translation():
+    client = make_client("Guten Tag")
+    app = run_app(client)
+
+    with patch("openai.OpenAI", return_value=client):
+        app.text_area(key="text").input("Something new")
+        app.button(key="swap").click().run()
+
+    assert app.text_area(key="text").value == "Something new"
+
+
+def test_swap_keeps_text_when_translation_was_cut_off():
+    client = make_client("Guten", finish_reason="length")
+    app = run_app(client)
+
+    with patch("openai.OpenAI", return_value=client):
+        app.button(key="swap").click().run()
+
+    assert app.text_area(key="text").value == "Hello"
