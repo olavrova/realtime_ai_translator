@@ -61,6 +61,31 @@ in the environment or in a `.env` file.
 
 Open your browser at http://localhost:8501 and start translating!
 
+### Run for free with a local model
+
+The app also works with [Ollama](https://ollama.com), which runs models on your own
+computer. You don't need an OpenAI account, and your text stays on your machine.
+
+1. Install Ollama and download a model:
+   ```bash
+   ollama pull llama3.2
+   ```
+2. Create a `.env` file in the project folder:
+   ```
+   OPENAI_BASE_URL=http://localhost:11434/v1
+   OPENAI_MODEL=llama3.2
+   OPENAI_API_KEY=ollama
+   ```
+   Ollama ignores the key, but the app needs a value to start.
+3. Start the app:
+   ```bash
+   streamlit run app/translate_app.py
+   ```
+
+`llama3.2` is small, so it is best for trying out the app. It handled English and
+German well in a quick check, but its Polish and Ukrainian translations were poor.
+Use a larger model for those languages.
+
 ## Potential Risks and Ethical Considerations
 
 Translation Accuracy: AI translations may have errors or misinterpret context; not recommended for legal or critical documents without review.
