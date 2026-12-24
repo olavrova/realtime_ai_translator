@@ -311,8 +311,8 @@ def test_swap_works_before_the_first_run_has_finished():
     "model, limit, expected",
     [
         (DEFAULT_MODEL, "", DEFAULT_MAX_OUTPUT_TOKENS),
-        ("gpt-4", "", None),
-        ("gpt-4", "2000", 2000),
+        ("other-model", "", None),
+        ("other-model", "2000", 2000),
     ],
 )
 def test_output_limit(monkeypatch, model, limit, expected):
