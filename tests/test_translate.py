@@ -4,16 +4,23 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
+import streamlit as st
 from openai import (
     APIConnectionError,
     AuthenticationError,
+    BadRequestError,
+    NotFoundError,
     OpenAIError,
+    PermissionDeniedError,
     RateLimitError,
 )
 from streamlit.testing.v1 import AppTest
 
 from app.translate_app import (
+    DEFAULT_MAX_OUTPUT_TOKENS,
+    DEFAULT_MODEL,
     MAX_INPUT_CHARS,
+    TranslationIncompleteError,
     TranslationTruncatedError,
     error_message,
     translate_with_openai,
@@ -85,6 +92,9 @@ def test_truncated_translation_raises_after_partial_text():
     [
         (status_error(AuthenticationError, 401), "API key"),
         (status_error(RateLimitError, 429), "rate limit"),
+        (status_error(NotFoundError, 404), "OPENAI_MODEL"),
+        (status_error(PermissionDeniedError, 403), "OPENAI_MODEL"),
+        (status_error(BadRequestError, 400), "OPENAI_MODEL"),
         (APIConnectionError(request=REQUEST), "connection"),
         (OpenAIError("other"), "translation failed"),
     ],
@@ -239,3 +249,79 @@ def test_swap_respects_the_character_limit(length, text_moves):
         assert app.text_area(key="text").value == "Hello"
         assert selected_languages(app) == ("English", "German")
         assert "too long" in app.toast[0].value
+        assert translation in [item.value for item in app.markdown]
+
+
+@pytest.mark.parametrize(
+    "pieces, finish_reason",
+    [(["Bon"], "content_filter"), (["Bon"], None), ([], "stop")],
+)
+def test_incomplete_translation_shows_an_error(pieces, finish_reason):
+    client = make_client(*pieces, finish_reason=finish_reason)
+    result = translate_with_openai(client, "Hello", "English", "French")
+    with pytest.raises(TranslationIncompleteError):
+        list(result)
+
+    app = run_app(client)
+    assert not app.exception
+    assert "complete translation" in app.error[0].value
+
+    with patch("openai.OpenAI", return_value=client):
+        app.button(key="swap").click().run()
+    assert app.text_area(key="text").value == "Hello"
+
+
+def test_second_swap_restores_the_original_text():
+    client = make_client("Guten Tag")
+    app = run_app(client)
+
+    with patch("openai.OpenAI", return_value=client):
+        app.button(key="swap").click().run()
+        app.button(key="swap").click().run()
+
+    assert app.text_area(key="text").value == "Hello"
+    assert selected_languages(app) == ("English", "German")
+
+
+def test_translation_is_hidden_when_a_language_changes():
+    client = make_client("Guten Tag")
+    app = run_app(client)
+
+    with patch("openai.OpenAI", return_value=client):
+        app.selectbox(key="target").select("Polish").run()
+
+    assert "Guten Tag" not in [item.value for item in app.markdown]
+
+
+def test_swap_works_before_the_first_run_has_finished():
+    def stop_at_text_box(*args, **kwargs):
+        st.stop()
+
+    with patch("openai.OpenAI"):
+        app = AppTest.from_file(APP_PATH, default_timeout=20)
+        with patch("streamlit.text_area", stop_at_text_box):
+            app.run()
+        app.button(key="swap").click().run()
+
+    assert not app.exception
+    assert selected_languages(app) == ("German", "English")
+
+
+@pytest.mark.parametrize(
+    "model, limit, expected",
+    [
+        (DEFAULT_MODEL, "", DEFAULT_MAX_OUTPUT_TOKENS),
+        ("gpt-4", "", None),
+        ("gpt-4", "2000", 2000),
+    ],
+)
+def test_output_limit(monkeypatch, model, limit, expected):
+    monkeypatch.setenv("OPENAI_MODEL", model)
+    monkeypatch.setenv("OPENAI_MAX_OUTPUT_TOKENS", limit)
+    client = make_client("Hallo")
+
+    with patch("dotenv.load_dotenv"):
+        run_app(client)
+
+    request = client.chat.completions.create.call_args.kwargs
+    assert request.get("max_completion_tokens") == expected
