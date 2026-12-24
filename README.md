@@ -60,6 +60,9 @@ streamlit run app/translate_app.py
 The app uses `gpt-6-luna` by default. To use another chat model, set `OPENAI_MODEL`
 in the environment or in a `.env` file.
 
+With the default model, one response is limited to 16,000 tokens. Other models use their
+own limit, unless you set `OPENAI_MAX_OUTPUT_TOKENS`.
+
 Open your browser at http://localhost:8501 and start translating!
 
 ### Run for free with a local model
