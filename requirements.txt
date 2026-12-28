@@ -1,5 +1,6 @@
 streamlit
 openai
+httpx
 dotenv
 pytest
 black
