@@ -23,6 +23,7 @@ from app.translate_app import (
     TranslationIncompleteError,
     TranslationTruncatedError,
     error_message,
+    plain_markdown,
     translate_with_openai,
 )
 
@@ -325,3 +326,43 @@ def test_output_limit(monkeypatch, model, limit, expected):
 
     request = client.chat.completions.create.call_args.kwargs
     assert request.get("max_completion_tokens") == expected
+
+
+@pytest.mark.parametrize("limit", ["abc", "0", "-5"])
+def test_invalid_output_limit_shows_an_error(monkeypatch, limit):
+    monkeypatch.setenv("OPENAI_MAX_OUTPUT_TOKENS", limit)
+
+    with patch("dotenv.load_dotenv"), patch("openai.OpenAI"):
+        app = AppTest.from_file(APP_PATH, default_timeout=20).run()
+
+    assert not app.exception
+    assert "OPENAI_MAX_OUTPUT_TOKENS" in app.error[0].value
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("$5 or $10", r"\$5 or \$10"),
+        ("# *Hi*", r"\# \*Hi\*"),
+        ("one\ntwo", "one  \ntwo"),
+        ("one\n\ntwo", "one\n\ntwo"),
+        ("    indented", "\u00a0" * 4 + "indented"),
+    ],
+)
+def test_plain_markdown(text, expected):
+    assert plain_markdown(text) == expected
+
+
+def test_translation_is_shown_as_written_and_swapped_unescaped():
+    translation = "Kostet $5\noder $10"
+    client = make_client(translation)
+    app = run_app(client)
+    shown = plain_markdown(translation)
+    assert shown in [item.value for item in app.markdown]
+
+    with patch("openai.OpenAI", return_value=client):
+        app.run()
+        assert shown in [item.value for item in app.markdown]
+        app.button(key="swap").click().run()
+
+    assert app.text_area(key="text").value == translation

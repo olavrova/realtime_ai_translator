@@ -1,5 +1,7 @@
 import logging
 import os
+import re
+import string
 
 import httpx
 import streamlit as st
@@ -51,7 +53,13 @@ if not openai_api_key:
 model_name = os.getenv("OPENAI_MODEL") or DEFAULT_MODEL
 max_output_tokens = os.getenv("OPENAI_MAX_OUTPUT_TOKENS")
 if max_output_tokens:
-    max_output_tokens = int(max_output_tokens)
+    try:
+        max_output_tokens = int(max_output_tokens)
+    except ValueError:
+        max_output_tokens = 0
+    if max_output_tokens < 1:
+        st.error("`OPENAI_MAX_OUTPUT_TOKENS` must be a positive whole number.")
+        st.stop()
 elif model_name == DEFAULT_MODEL:
     max_output_tokens = DEFAULT_MAX_OUTPUT_TOKENS
 client = OpenAI(api_key=openai_api_key)
@@ -113,6 +121,23 @@ def translate_with_openai(
         raise TranslationTruncatedError
     if finish_reason != "stop" or not has_text:
         raise TranslationIncompleteError(f"Finish reason: {finish_reason}")
+
+
+def plain_markdown(text):
+    """Escape text so that Markdown shows it exactly as written.
+
+    Otherwise line breaks and characters such as "#" and "*" disappear.
+    """
+    text = re.sub(f"([{re.escape(string.punctuation)}])", r"\\\1", text)
+    # Markdown drops leading spaces, or turns them into a code block.
+    text = re.sub(
+        r"^[ \t]+",
+        lambda match: "\u00a0" * len(match.group().expandtabs(4)),
+        text,
+        flags=re.MULTILINE,
+    )
+    # Two spaces before a line break keep it.
+    return re.sub(r"(?<!\n)\n(?!\n)", "  \n", text)
 
 
 def error_message(error):
@@ -199,7 +224,7 @@ st.session_state.setdefault("text", "")
 st.session_state.setdefault("result", None)
 
 source_column, swap_column, target_column = st.columns(
-    [10, 1, 10], vertical_alignment="bottom"
+    [6, 1, 6], vertical_alignment="bottom"
 )
 with source_column:
     source_language = st.selectbox(
@@ -244,7 +269,7 @@ if st.button("Translate", key="translate"):
             "Source and target languages are the same. "
             "No translation needed."
         )
-        st.write(text_to_translate)
+        st.markdown(plain_markdown(text_to_translate))
     else:
         st.subheader("Translation")
         output = st.empty()
@@ -260,7 +285,7 @@ if st.button("Translate", key="translate"):
                     max_output_tokens=max_output_tokens,
                 ):
                     translation += piece
-                    output.markdown(translation)
+                    output.markdown(plain_markdown(translation))
             st.session_state.result = {
                 "text": text_to_translate,
                 "translation": translation.strip(),
@@ -283,4 +308,4 @@ if st.button("Translate", key="translate"):
             st.error(error_message(error))
 elif result := current_result():
     st.subheader("Translation")
-    st.markdown(result["translation"])
+    st.markdown(plain_markdown(result["translation"]))
